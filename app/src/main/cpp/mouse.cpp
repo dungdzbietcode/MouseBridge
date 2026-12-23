@@ -87,24 +87,41 @@ static bool leftHeld(int fd) {
     return has(state, BTN_LEFT);
 }
 
+static long nowMs() {
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000L + t.tv_nsec / 1000000;
+}
+
 static void forward(int fd, int ui) {
     pollfd pf = {fd, POLLIN, 0};
     int dx = 0, dy = 0;
+    long last = 0;
     vm->AttachCurrentThread(&touch.env, nullptr);
     while (running) {
-        if (poll(&pf, 1, 200) <= 0) continue;
+        int ready = poll(&pf, 1, (dx || dy) ? 4 : 200);
+        // Gom chuyen dong, moi 16ms (1 khung hinh) moi gui 1 lan
+        if (touch.down && (dx || dy) && nowMs() - last >= 16) {
+            touch.move(dx, dy);
+            dx = dy = 0;
+            last = nowMs();
+        }
+        if (ready <= 0) continue;
         if (pf.revents & (POLLERR | POLLHUP)) break;
         input_event ev;
         while (read(fd, &ev, sizeof(ev)) == sizeof(ev)) {
             if (ev.type == EV_KEY && ev.code == BTN_RIGHT) {
                 if (ev.value == 1) { dx = dy = 0; touch.press(); }
-                else if (ev.value == 0) touch.release();
+                else if (ev.value == 0) {
+                    if (dx || dy) touch.move(dx, dy);
+                    dx = dy = 0;
+                    touch.release();
+                }
                 continue;
             }
             if (touch.down) {
                 if (ev.type == EV_REL && ev.code == REL_X) dx += ev.value;
                 if (ev.type == EV_REL && ev.code == REL_Y) dy += ev.value;
-                if (ev.type == EV_SYN && (dx || dy)) { touch.move(dx, dy); dx = dy = 0; }
                 // Van cho nha nut chuot trai, con lai bo qua khi dang xoay
                 if (!(ev.type == EV_SYN || (ev.type == EV_KEY && ev.value == 0))) continue;
             }

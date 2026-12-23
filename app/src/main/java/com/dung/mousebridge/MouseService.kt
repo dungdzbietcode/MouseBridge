@@ -74,11 +74,14 @@ class Injector {
             MotionEvent::class.java.getMethod("setActionButton", Int::class.javaPrimitiveType)
                 .invoke(event, button)
         }
-        val type = Class.forName("android.hardware.input.InputManager")
-        val manager = type.getMethod("getInstance").invoke(null)
-        type.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
-            .invoke(manager, event, 0)
+        inject.invoke(inputManager, event, 0)
         event.recycle()
+    }
+
+    private val inputType by lazy { Class.forName("android.hardware.input.InputManager") }
+    private val inputManager by lazy { inputType.getMethod("getInstance").invoke(null) }
+    private val inject by lazy {
+        inputType.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
     }
 
     private companion object {
