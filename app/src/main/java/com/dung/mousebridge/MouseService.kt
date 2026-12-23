@@ -26,10 +26,7 @@ class Injector {
             0 -> press()
             1 -> release()
             else -> {
-                if (x + dx < w * 0.05f || x + dx > w * 0.95f || y + dy < h * 0.05f || y + dy > h * 0.95f) {
-                    release()
-                    press()
-                }
+                // Khong keo ve giua khi cham mep: cu nhay do lam camera giat nguoc
                 x += dx
                 y += dy
                 send(MotionEvent.ACTION_MOVE, RIGHT, dx = dx, dy = dy)
