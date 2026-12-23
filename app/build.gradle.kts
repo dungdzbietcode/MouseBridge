@@ -9,8 +9,8 @@ android {
         applicationId = "com.dung.mousebridge"
         minSdk = 31
         targetSdk = 31
-        versionCode = 2
-        versionName = "0.2"
+        versionCode = 3
+        versionName = "0.3"
     }
     buildFeatures { aidl = true }
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt") } }

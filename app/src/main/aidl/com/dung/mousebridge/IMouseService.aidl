@@ -2,5 +2,6 @@ package com.dung.mousebridge;
 
 interface IMouseService {
     void destroy() = 16777114;
-    String testGrab(int seconds) = 1;
+    String start() = 1;
+    void stop() = 2;
 }

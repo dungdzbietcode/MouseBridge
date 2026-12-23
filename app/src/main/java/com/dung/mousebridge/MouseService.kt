@@ -2,18 +2,20 @@ package com.dung.mousebridge
 
 import kotlin.system.exitProcess
 
-class MouseService : IMouseService.Stub() {
-    private external fun grab(seconds: Int): String
+private object Native {
+    init { System.loadLibrary("mouse") }
+    external fun start(): String
+    external fun stop()
+}
 
-    override fun destroy() {
-        exitProcess(0)
+class MouseService : IMouseService.Stub() {
+    override fun start(): String = try { Native.start() } catch (e: Throwable) { "LOI: $e" }
+
+    override fun stop() {
+        Native.stop()
     }
 
-    override fun testGrab(seconds: Int): String = try {
-        System.loadLibrary("mouse")
-        Thread.sleep(2000)
-        grab(seconds.coerceIn(1, 15))
-    } catch (e: Throwable) {
-        "LOI: $e"
+    override fun destroy() {
+        try { Native.stop() } finally { exitProcess(0) }
     }
 }

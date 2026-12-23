@@ -6,6 +6,9 @@
 #include <cstring>
 #include <ctime>
 #include <string>
+#include <atomic>
+#include <thread>
+#include <linux/uinput.h>
 #include <sys/ioctl.h>
 #include <linux/input.h>
 
@@ -22,7 +25,9 @@ static int findMouse(std::string& path) {
         unsigned char rel[REL_MAX / 8 + 1] = {0};
         ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key)), key);
         ioctl(fd, EVIOCGBIT(EV_REL, sizeof(rel)), rel);
-        if (has(key, BTN_RIGHT) && has(rel, REL_X)) {
+        char name[128] = {0};
+        ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
+        if (strcmp(name, "MouseBridge Virtual") != 0 && has(key, BTN_RIGHT) && has(rel, REL_X)) {
             path = p;
             return fd;
         }
@@ -31,32 +36,91 @@ static int findMouse(std::string& path) {
     return -1;
 }
 
-static std::string run(int seconds) {
-    std::string path;
-    int fd = findMouse(path);
-    if (fd < 0) return "Khong tim thay chuot";
-    if (ioctl(fd, EVIOCGRAB, 1) != 0) {
-        std::string err = strerror(errno);
-        close(fd);
-        return "GRAB LOI: " + err + " (" + path + ")";
+static std::atomic<bool> running{false};
+static std::thread worker;
+
+static int makeVirtual() {
+    int ui = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
+    if (ui < 0) return -1;
+    ioctl(ui, UI_SET_EVBIT, EV_KEY);
+    ioctl(ui, UI_SET_EVBIT, EV_REL);
+    for (int b : {BTN_LEFT, BTN_MIDDLE, BTN_SIDE, BTN_EXTRA, BTN_FORWARD, BTN_BACK, BTN_TASK})
+        ioctl(ui, UI_SET_KEYBIT, b);
+    for (int r : {REL_X, REL_Y, REL_WHEEL, REL_HWHEEL})
+        ioctl(ui, UI_SET_RELBIT, r);
+    uinput_setup us = {};
+    us.id.bustype = BUS_VIRTUAL;
+    us.id.vendor = 0x1234;
+    us.id.product = 0x5678;
+    strcpy(us.name, "MouseBridge Virtual");
+    if (ioctl(ui, UI_DEV_SETUP, &us) != 0 || ioctl(ui, UI_DEV_CREATE) != 0) {
+        close(ui);
+        return -1;
     }
-    int rights = 0;
-    time_t end = time(nullptr) + seconds;
+    return ui;
+}
+
+static bool leftHeld(int fd) {
+    unsigned char state[KEY_MAX / 8 + 1] = {0};
+    ioctl(fd, EVIOCGKEY(sizeof(state)), state);
+    return has(state, BTN_LEFT);
+}
+
+static void forward(int fd, int ui) {
     pollfd pf = {fd, POLLIN, 0};
-    while (time(nullptr) < end) {
+    while (running) {
         if (poll(&pf, 1, 200) <= 0) continue;
         if (pf.revents & (POLLERR | POLLHUP)) break;
         input_event ev;
         while (read(fd, &ev, sizeof(ev)) == sizeof(ev)) {
-            if (ev.type == EV_KEY && ev.code == BTN_RIGHT && ev.value == 1) rights++;
+            if (ev.type == EV_KEY && ev.code == BTN_RIGHT) continue;
+            if (ev.type == EV_KEY || ev.type == EV_REL || ev.type == EV_SYN) {
+                if (write(ui, &ev, sizeof(ev)) < 0) running = false;
+            }
         }
     }
+    running = false;
     ioctl(fd, EVIOCGRAB, 0);
     close(fd);
-    return "GRAB OK " + path + ", nuot " + std::to_string(rights) + " lan chuot phai";
+    ioctl(ui, UI_DEV_DESTROY);
+    close(ui);
+}
+
+static void stopBridge() {
+    running = false;
+    if (worker.joinable()) worker.join();
+}
+
+static std::string startBridge() {
+    stopBridge();
+    std::string path;
+    int fd = findMouse(path);
+    if (fd < 0) return "Khong tim thay chuot";
+    int ui = makeVirtual();
+    if (ui < 0) {
+        std::string err = strerror(errno);
+        close(fd);
+        return "UINPUT LOI: " + err;
+    }
+    for (int i = 0; i < 100 && leftHeld(fd); i++) usleep(20000);
+    usleep(500000);
+    if (ioctl(fd, EVIOCGRAB, 1) != 0) {
+        std::string err = strerror(errno);
+        close(fd);
+        close(ui);
+        return "GRAB LOI: " + err;
+    }
+    running = true;
+    worker = std::thread(forward, fd, ui);
+    return "DANG BAT (" + path + "), chuot phai bi chan";
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_dung_mousebridge_MouseService_grab(JNIEnv* env, jobject, jint seconds) {
-    return env->NewStringUTF(run(seconds).c_str());
+Java_com_dung_mousebridge_Native_start(JNIEnv* env, jobject) {
+    return env->NewStringUTF(startBridge().c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_dung_mousebridge_Native_stop(JNIEnv*, jobject) {
+    stopBridge();
 }

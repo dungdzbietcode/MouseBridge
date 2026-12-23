@@ -20,13 +20,13 @@ class MainActivity : Activity() {
         Shizuku.UserServiceArgs(ComponentName(packageName, MouseService::class.java.name))
             .daemon(false)
             .processNameSuffix("mouse")
-            .version(2)
+            .version(3)
     }
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             service = IMouseService.Stub.asInterface(binder)
-            test()
+            turnOn()
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
@@ -42,13 +42,18 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         log = TextView(this).apply { textSize = 18f; text = "San sang" }
         val button = Button(this).apply {
-            text = "TEST GIANH CHUOT 10s"
+            text = "BAT"
             setOnClickListener { start() }
+        }
+        val off = Button(this).apply {
+            text = "TAT"
+            setOnClickListener { turnOff() }
         }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 48, 48, 48)
             addView(button)
+            addView(off)
             addView(log)
         })
         Shizuku.addRequestPermissionResultListener(onPermission)
@@ -60,18 +65,26 @@ class MainActivity : Activity() {
         } else if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
             Shizuku.requestPermission(1)
         } else if (service != null) {
-            test()
+            turnOn()
         } else {
             log.text = "Dang ket noi..."
             Shizuku.bindUserService(args, connection)
         }
     }
 
-    private fun test() {
+    private fun turnOn() {
         val s = service ?: return
-        log.text = "Sau 2s se gianh chuot 10s. Re va bam chuot phai thu"
+        log.text = "Dang bat..."
         thread {
-            val result = try { s.testGrab(10) } catch (e: Exception) { "LOI: $e" }
+            val result = try { s.start() } catch (e: Exception) { "LOI: $e" }
+            runOnUiThread { log.text = result }
+        }
+    }
+
+    private fun turnOff() {
+        val s = service ?: return
+        thread {
+            val result = try { s.stop(); "DA TAT" } catch (e: Exception) { "LOI: $e" }
             runOnUiThread { log.text = result }
         }
     }
