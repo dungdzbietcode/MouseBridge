@@ -115,6 +115,8 @@ static void forward(int fd, int ui) {
                 else if (ev.value == 0) {
                     if (dx || dy) touch.move(dx, dy);
                     dx = dy = 0;
+                    // Cho game xu ly xong cu re cuoi roi moi nha, tranh giat luc tha
+                    usleep(30000);
                     touch.release();
                 }
                 continue;
