@@ -9,8 +9,8 @@ android {
         applicationId = "com.dung.mousebridge"
         minSdk = 31
         targetSdk = 31
-        versionCode = 9
-        versionName = "0.9"
+        versionCode = 10
+        versionName = "1.0"
     }
     signingConfigs { getByName("debug") { storeFile = file("debug.keystore") } }
     buildFeatures { aidl = true }

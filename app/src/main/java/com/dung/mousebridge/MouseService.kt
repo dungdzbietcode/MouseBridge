@@ -4,6 +4,7 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.InputEvent
 import android.view.MotionEvent
+import kotlin.math.hypot
 import kotlin.system.exitProcess
 
 private object Native {
@@ -11,6 +12,8 @@ private object Native {
     external fun start(injector: Injector): String
     external fun stop()
 }
+
+@Volatile private var sens = 100
 
 // Duoc goi tu luong native: action 0 = giu chuot phai, 1 = nha, 2 = re
 // Bom su kien CHUOT (khong phai cham) de game khong doi sang che do cam ung
@@ -20,17 +23,13 @@ class Injector {
     private var w = 0f
     private var h = 0f
     private var downTime = 0L
+    private var lastMove = 0L
 
     fun touch(action: Int, dx: Int, dy: Int) {
         when (action) {
             0 -> press()
             1 -> release()
-            else -> {
-                // Khong keo ve giua khi cham mep: cu nhay do lam camera giat nguoc
-                x += dx
-                y += dy
-                send(MotionEvent.ACTION_MOVE, RIGHT, dx = dx, dy = dy)
-            }
+            else -> drag(dx.toFloat(), dy.toFloat())
         }
     }
 
@@ -42,18 +41,53 @@ class Injector {
         h = info.javaClass.getField("logicalHeight").getInt(info).toFloat()
         x = w * 0.5f
         y = h * 0.5f
+        grab()
+    }
+
+    private fun grab() {
         downTime = SystemClock.uptimeMillis()
         send(MotionEvent.ACTION_HOVER_MOVE, 0)
         send(MotionEvent.ACTION_DOWN, RIGHT)
         send(MotionEvent.ACTION_BUTTON_PRESS, RIGHT, button = RIGHT)
     }
 
+    // Tang toc giong Android lam voi chuot that / shiftlock (500..3000 px/s, toi da x3)
+    private fun accel(dx: Float, dy: Float): Float {
+        val now = SystemClock.uptimeMillis()
+        val dt = now - lastMove
+        lastMove = now
+        if (dt > 100) return 1f
+        val speed = hypot(dx, dy) * 1000f / maxOf(dt, 16L)
+        return 1f + ((speed - 500f) / 2500f).coerceIn(0f, 1f) * 2f
+    }
+
+    private fun drag(dx: Float, dy: Float) {
+        val k = accel(dx, dy) * sens / 100f
+        x += dx * k
+        y += dy * k
+        if (!move(dx * k, dy * k)) {
+            // Android da huy cu keo (chuot/cam ung khac chen ngang): keo lai
+            if (SystemClock.uptimeMillis() - downTime > 100) {
+                grab()
+                move(dx * k, dy * k)
+            }
+        }
+    }
+
+    private fun move(dx: Float, dy: Float) = send(MotionEvent.ACTION_MOVE, RIGHT, dx = dx, dy = dy)
+
     private fun release() {
-        send(MotionEvent.ACTION_BUTTON_RELEASE, 0, button = RIGHT)
+        // Cu keo bi huy thi game chua nhan lenh nha -> keo lai roi moi nha (het dinh chuot)
+        if (!buttonUp()) {
+            grab()
+            buttonUp()
+        }
         send(MotionEvent.ACTION_UP, 0)
     }
 
-    private fun send(action: Int, state: Int, button: Int = 0, dx: Int = 0, dy: Int = 0) {
+    private fun buttonUp() = send(MotionEvent.ACTION_BUTTON_RELEASE, 0, button = RIGHT)
+
+    private fun send(action: Int, state: Int, button: Int = 0, dx: Float = 0f, dy: Float = 0f): Boolean {
         val props = MotionEvent.PointerProperties().apply {
             id = 0
             toolType = MotionEvent.TOOL_TYPE_MOUSE
@@ -63,8 +97,8 @@ class Injector {
             it.y = y
             it.pressure = if (state != 0) 1f else 0f
             it.size = 1f
-            it.setAxisValue(MotionEvent.AXIS_RELATIVE_X, dx.toFloat())
-            it.setAxisValue(MotionEvent.AXIS_RELATIVE_Y, dy.toFloat())
+            it.setAxisValue(MotionEvent.AXIS_RELATIVE_X, dx)
+            it.setAxisValue(MotionEvent.AXIS_RELATIVE_Y, dy)
         }
         val event = MotionEvent.obtain(
             downTime, SystemClock.uptimeMillis(), action, 1, arrayOf(props), arrayOf(coords),
@@ -74,8 +108,14 @@ class Injector {
             MotionEvent::class.java.getMethod("setActionButton", Int::class.javaPrimitiveType)
                 .invoke(event, button)
         }
-        inject.invoke(inputManager, event, 0)
+        // Mode 1 = cho ket qua, de biet Android co bo su kien khong
+        val ok = try {
+            inject.invoke(inputManager, event, 1) as Boolean
+        } catch (e: Exception) {
+            false
+        }
         event.recycle()
+        return ok
     }
 
     private val inputType by lazy { Class.forName("android.hardware.input.InputManager") }
@@ -94,6 +134,10 @@ class MouseService : IMouseService.Stub() {
 
     override fun stop() {
         Native.stop()
+    }
+
+    override fun setSens(percent: Int) {
+        sens = percent
     }
 
     override fun destroy() {

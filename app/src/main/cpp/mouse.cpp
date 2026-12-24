@@ -8,6 +8,7 @@
 #include <string>
 #include <atomic>
 #include <thread>
+#include <vector>
 #include <linux/uinput.h>
 #include <sys/ioctl.h>
 #include <linux/input.h>
@@ -93,10 +94,19 @@ static long nowMs() {
     return t.tv_sec * 1000L + t.tv_nsec / 1000000;
 }
 
+static void emit(int ui, int type, int code, int value) {
+    input_event ev = {};
+    ev.type = type;
+    ev.code = code;
+    ev.value = value;
+    if (write(ui, &ev, sizeof(ev)) < 0) running = false;
+}
+
 static void forward(int fd, int ui) {
     pollfd pf = {fd, POLLIN, 0};
     int dx = 0, dy = 0;
-    long last = 0;
+    long last = 0, lastSent = 0;
+    std::vector<int> released;  // nut nha trong luc xoay, gui bu sau
     vm->AttachCurrentThread(&touch.env, nullptr);
     while (running) {
         int ready = poll(&pf, 1, (dx || dy) ? 4 : 200);
@@ -111,24 +121,33 @@ static void forward(int fd, int ui) {
         input_event ev;
         while (read(fd, &ev, sizeof(ev)) == sizeof(ev)) {
             if (ev.type == EV_KEY && ev.code == BTN_RIGHT) {
-                if (ev.value == 1) { dx = dy = 0; touch.press(); }
-                else if (ev.value == 0) {
+                if (ev.value == 1) {
+                    dx = dy = 0;
+                    // Day het su kien cu ra chuot ao truoc, khong de no chen ngang cu keo
+                    emit(ui, EV_SYN, SYN_REPORT, 0);
+                    long wait = 30 - (nowMs() - lastSent);
+                    if (wait > 0) usleep(wait * 1000);
+                    touch.press();
+                } else if (ev.value == 0 && touch.down) {
                     if (dx || dy) touch.move(dx, dy);
                     dx = dy = 0;
-                    // Cho game xu ly xong cu re cuoi roi moi nha, tranh giat luc tha
-                    usleep(30000);
                     touch.release();
+                    for (int code : released) emit(ui, EV_KEY, code, 0);
+                    if (!released.empty()) emit(ui, EV_SYN, SYN_REPORT, 0);
+                    released.clear();
                 }
                 continue;
             }
             if (touch.down) {
                 if (ev.type == EV_REL && ev.code == REL_X) dx += ev.value;
                 if (ev.type == EV_REL && ev.code == REL_Y) dy += ev.value;
-                // Van cho nha nut chuot trai, con lai bo qua khi dang xoay
-                if (!(ev.type == EV_SYN || (ev.type == EV_KEY && ev.value == 0))) continue;
+                // Khong gui gi cho chuot ao khi dang xoay (Android se huy cu keo)
+                if (ev.type == EV_KEY && ev.value == 0) released.push_back(ev.code);
+                continue;
             }
             if (ev.type == EV_KEY || ev.type == EV_REL || ev.type == EV_SYN) {
                 if (write(ui, &ev, sizeof(ev)) < 0) running = false;
+                if (ev.type != EV_SYN) lastSent = nowMs();
             }
         }
     }

@@ -15,12 +15,15 @@ import kotlin.concurrent.thread
 class MainActivity : Activity() {
     private lateinit var log: TextView
     private var service: IMouseService? = null
+    private lateinit var sensText: TextView
+    private var sens = 100
+    private val prefs by lazy { getSharedPreferences("mb", MODE_PRIVATE) }
 
     private val args by lazy {
         Shizuku.UserServiceArgs(ComponentName(packageName, MouseService::class.java.name))
             .daemon(false)
             .processNameSuffix("mouse")
-            .version(9)
+            .version(10)
     }
 
     private val connection = object : ServiceConnection {
@@ -49,11 +52,25 @@ class MainActivity : Activity() {
             text = "TAT"
             setOnClickListener { turnOff() }
         }
+        sens = prefs.getInt("sens", 100)
+        sensText = TextView(this).apply { textSize = 18f }
+        val slower = Button(this).apply {
+            text = "NHAY -"
+            setOnClickListener { changeSens(-10) }
+        }
+        val faster = Button(this).apply {
+            text = "NHAY +"
+            setOnClickListener { changeSens(10) }
+        }
+        changeSens(0)
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 48, 48, 48)
             addView(button)
             addView(off)
+            addView(slower)
+            addView(faster)
+            addView(sensText)
             addView(log)
         })
         Shizuku.addRequestPermissionResultListener(onPermission)
@@ -72,11 +89,19 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun changeSens(step: Int) {
+        sens = (sens + step).coerceIn(30, 300)
+        prefs.edit().putInt("sens", sens).apply()
+        sensText.text = "Do nhay chuot phai: $sens%"
+        val s = service ?: return
+        thread { try { s.setSens(sens) } catch (e: Exception) {} }
+    }
+
     private fun turnOn() {
         val s = service ?: return
         log.text = "Dang bat..."
         thread {
-            val result = try { s.start() } catch (e: Exception) { "LOI: $e" }
+            val result = try { s.setSens(sens); s.start() } catch (e: Exception) { "LOI: $e" }
             runOnUiThread { log.text = result }
         }
     }
