@@ -23,7 +23,7 @@ class MainActivity : Activity() {
         Shizuku.UserServiceArgs(ComponentName(packageName, MouseService::class.java.name))
             .daemon(false)
             .processNameSuffix("mouse")
-            .version(11)
+            .version(12)
     }
 
     private val connection = object : ServiceConnection {
@@ -43,7 +43,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        log = TextView(this).apply { textSize = 18f; text = "San sang" }
+        log = TextView(this).apply { textSize = 18f; text = "San sang (v1.2)" }
         val button = Button(this).apply {
             text = "BAT"
             setOnClickListener { start() }

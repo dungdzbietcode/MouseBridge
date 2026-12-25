@@ -82,6 +82,10 @@ class Injector {
     private fun move(dx: Float, dy: Float) = send(MotionEvent.ACTION_MOVE, RIGHT, dx = dx, dy = dy)
 
     private fun release() {
+        // Keo xa thi con tro ao chay ra ngoai man hinh, Android KHONG giao lenh "nha nut"
+        // cho game -> dinh chuot. Phai keo no vao trong TRUOC khi nha.
+        x = x.coerceIn(w * 0.1f, w * 0.9f)
+        y = y.coerceIn(h * 0.1f, h * 0.9f)
         // Cu keo bi huy thi game chua nhan lenh nha -> keo lai roi moi nha (het dinh chuot)
         if (!buttonUp()) {
             grab()
@@ -89,8 +93,6 @@ class Injector {
         }
         send(MotionEvent.ACTION_UP, 0)
         // Chuot that: sau khi nha, Android gui them 1 HOVER khong giu nut
-        x = x.coerceIn(w * 0.1f, w * 0.9f)
-        y = y.coerceIn(h * 0.1f, h * 0.9f)
         send(MotionEvent.ACTION_HOVER_MOVE, 0)
     }
 
