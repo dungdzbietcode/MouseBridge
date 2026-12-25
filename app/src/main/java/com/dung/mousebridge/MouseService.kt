@@ -24,6 +24,7 @@ class Injector {
     private var h = 0f
     private var downTime = 0L
     private var lastMove = 0L
+    private var speed = 0f
 
     fun touch(action: Int, dx: Int, dy: Int) {
         when (action) {
@@ -39,12 +40,13 @@ class Injector {
         val info = type.getMethod("getDisplayInfo", Int::class.javaPrimitiveType).invoke(manager, 0)!!
         w = info.javaClass.getField("logicalWidth").getInt(info).toFloat()
         h = info.javaClass.getField("logicalHeight").getInt(info).toFloat()
-        x = w * 0.5f
-        y = h * 0.5f
         grab()
     }
 
     private fun grab() {
+        // Luon bam tu giua man hinh, khong de trung thanh dieu huong / ria man hinh
+        x = w * 0.5f
+        y = h * 0.5f
         downTime = SystemClock.uptimeMillis()
         send(MotionEvent.ACTION_HOVER_MOVE, 0)
         send(MotionEvent.ACTION_DOWN, RIGHT)
@@ -56,8 +58,9 @@ class Injector {
         val now = SystemClock.uptimeMillis()
         val dt = now - lastMove
         lastMove = now
-        if (dt > 100) return 1f
-        val speed = hypot(dx, dy) * 1000f / maxOf(dt, 16L)
+        if (dt > 100) { speed = 0f; return 1f }
+        // Lay trung binh voi lan truoc: Bluetooth gui theo cum lam camera giat
+        speed = (speed + hypot(dx, dy) * 1000f / maxOf(dt, 16L)) / 2f
         return 1f + ((speed - 500f) / 2500f).coerceIn(0f, 1f) * 2f
     }
 
@@ -69,6 +72,8 @@ class Injector {
             // Android da huy cu keo (chuot/cam ung khac chen ngang): keo lai
             if (SystemClock.uptimeMillis() - downTime > 100) {
                 grab()
+                x += dx * k
+                y += dy * k
                 move(dx * k, dy * k)
             }
         }
@@ -83,6 +88,10 @@ class Injector {
             buttonUp()
         }
         send(MotionEvent.ACTION_UP, 0)
+        // Chuot that: sau khi nha, Android gui them 1 HOVER khong giu nut
+        x = x.coerceIn(w * 0.1f, w * 0.9f)
+        y = y.coerceIn(h * 0.1f, h * 0.9f)
+        send(MotionEvent.ACTION_HOVER_MOVE, 0)
     }
 
     private fun buttonUp() = send(MotionEvent.ACTION_BUTTON_RELEASE, 0, button = RIGHT)

@@ -8,7 +8,6 @@
 #include <string>
 #include <atomic>
 #include <thread>
-#include <vector>
 #include <linux/uinput.h>
 #include <sys/ioctl.h>
 #include <linux/input.h>
@@ -82,10 +81,11 @@ static int makeVirtual() {
     return ui;
 }
 
-static bool leftHeld(int fd) {
+// Hoi thang kernel: nut nay co dang duoc giu that khong
+static bool held(int fd, int code) {
     unsigned char state[KEY_MAX / 8 + 1] = {0};
     ioctl(fd, EVIOCGKEY(sizeof(state)), state);
-    return has(state, BTN_LEFT);
+    return has(state, code);
 }
 
 static long nowMs() {
@@ -102,12 +102,26 @@ static void emit(int ui, int type, int code, int value) {
     if (write(ui, &ev, sizeof(ev)) < 0) running = false;
 }
 
+// Nha tren chuot ao moi nut ma chuot that khong con giu
+static void syncButtons(int fd, int ui) {
+    unsigned char state[KEY_MAX / 8 + 1] = {0};
+    ioctl(fd, EVIOCGKEY(sizeof(state)), state);
+    for (int b : {BTN_LEFT, BTN_MIDDLE, BTN_SIDE, BTN_EXTRA, BTN_FORWARD, BTN_BACK, BTN_TASK})
+        if (!has(state, b)) emit(ui, EV_KEY, b, 0);  // kernel tu bo qua nut chua bam
+    emit(ui, EV_SYN, SYN_REPORT, 0);
+}
+
 static void forward(int fd, int ui) {
     pollfd pf = {fd, POLLIN, 0};
     int dx = 0, dy = 0;
     long last = 0, lastSent = 0;
-    std::vector<int> released;  // nut nha trong luc xoay, gui bu sau
     vm->AttachCurrentThread(&touch.env, nullptr);
+    auto endDrag = [&] {
+        if (dx || dy) touch.move(dx, dy);
+        dx = dy = 0;
+        touch.release();
+        syncButtons(fd, ui);
+    };
     while (running) {
         int ready = poll(&pf, 1, (dx || dy) ? 4 : 200);
         // Gom chuyen dong, moi 16ms (1 khung hinh) moi gui 1 lan
@@ -116,10 +130,13 @@ static void forward(int fd, int ui) {
             dx = dy = 0;
             last = nowMs();
         }
-        if (ready <= 0) continue;
-        if (pf.revents & (POLLERR | POLLHUP)) break;
+        if (ready > 0 && (pf.revents & (POLLERR | POLLHUP))) break;
         input_event ev;
-        while (read(fd, &ev, sizeof(ev)) == sizeof(ev)) {
+        while (ready > 0 && read(fd, &ev, sizeof(ev)) == sizeof(ev)) {
+            if (ev.type == EV_SYN && ev.code == SYN_DROPPED) {  // may lag, kernel vut bot su kien
+                if (!touch.down) syncButtons(fd, ui);
+                continue;
+            }
             if (ev.type == EV_KEY && ev.code == BTN_RIGHT) {
                 if (ev.value == 1) {
                     dx = dy = 0;
@@ -129,12 +146,7 @@ static void forward(int fd, int ui) {
                     if (wait > 0) usleep(wait * 1000);
                     touch.press();
                 } else if (ev.value == 0 && touch.down) {
-                    if (dx || dy) touch.move(dx, dy);
-                    dx = dy = 0;
-                    touch.release();
-                    for (int code : released) emit(ui, EV_KEY, code, 0);
-                    if (!released.empty()) emit(ui, EV_SYN, SYN_REPORT, 0);
-                    released.clear();
+                    endDrag();
                 }
                 continue;
             }
@@ -142,7 +154,6 @@ static void forward(int fd, int ui) {
                 if (ev.type == EV_REL && ev.code == REL_X) dx += ev.value;
                 if (ev.type == EV_REL && ev.code == REL_Y) dy += ev.value;
                 // Khong gui gi cho chuot ao khi dang xoay (Android se huy cu keo)
-                if (ev.type == EV_KEY && ev.value == 0) released.push_back(ev.code);
                 continue;
             }
             if (ev.type == EV_KEY || ev.type == EV_REL || ev.type == EV_SYN) {
@@ -150,6 +161,8 @@ static void forward(int fd, int ui) {
                 if (ev.type != EV_SYN) lastSent = nowMs();
             }
         }
+        // Chong dinh: lenh "nha" bi mat thi tu nha
+        if (touch.down && !held(fd, BTN_RIGHT)) endDrag();
     }
     running = false;
     touch.release();
@@ -177,7 +190,7 @@ static std::string startBridge() {
         close(fd);
         return "UINPUT LOI: " + err;
     }
-    for (int i = 0; i < 100 && leftHeld(fd); i++) usleep(20000);
+    for (int i = 0; i < 100 && held(fd, BTN_LEFT); i++) usleep(20000);
     usleep(500000);
     if (ioctl(fd, EVIOCGRAB, 1) != 0) {
         std::string err = strerror(errno);

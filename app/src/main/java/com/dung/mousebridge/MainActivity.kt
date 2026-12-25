@@ -23,7 +23,7 @@ class MainActivity : Activity() {
         Shizuku.UserServiceArgs(ComponentName(packageName, MouseService::class.java.name))
             .daemon(false)
             .processNameSuffix("mouse")
-            .version(10)
+            .version(11)
     }
 
     private val connection = object : ServiceConnection {
