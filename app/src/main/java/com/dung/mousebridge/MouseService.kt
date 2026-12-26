@@ -1,9 +1,15 @@
 package com.dung.mousebridge
 
 import android.os.SystemClock
+import android.system.OsConstants
 import android.view.InputDevice
 import android.view.InputEvent
 import android.view.MotionEvent
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlin.math.hypot
 import kotlin.system.exitProcess
 
@@ -15,20 +21,36 @@ private object Native {
 
 @Volatile private var sens = 100
 
-// Nhat ky de tim loi (nut COPY LOG trong app)
+// Nhat ky de tim loi: COPY LOG trong app, va luu file khi dung ghi man
 private object Diary {
     private val lines = ArrayDeque<String>()
-    private val start = SystemClock.uptimeMillis()
+    @Volatile private var start = SystemClock.uptimeMillis()
+
+    fun time() = "%.2f".format(Locale.US, (SystemClock.uptimeMillis() - start) / 1000.0)
 
     @Synchronized fun add(text: String) {
-        lines.addLast("%.2fs %s".format((SystemClock.uptimeMillis() - start) / 1000.0, text))
-        if (lines.size > 80) lines.removeFirst()
+        lines.addLast("${time()} $text")
+        if (lines.size > 3000) lines.removeFirst()
     }
 
-    @Synchronized fun dump() = lines.joinToString("\n")
+    @Synchronized fun reset() {
+        lines.clear()
+        start = SystemClock.uptimeMillis()
+    }
+
+    @Synchronized fun dump(last: Int = 3000) = lines.toList().takeLast(last).joinToString("\n")
 }
 
-// Duoc goi tu luong native: action 0 = giu chuot phai, 1 = nha, 2 = re, 3 = lag, 4 = chuot nhay
+// Trang thai hien tren HUD
+private object Hud {
+    @Volatile var held = false   // nut phai tren chuot that
+    @Volatile var drag = false   // app dang xoay camera
+    @Volatile var mouse = "0,0"  // chuot di trong 0.1s vua roi
+    @Volatile var pos = "-"      // toa do con tro ao khi dang xoay
+}
+
+// Duoc goi tu luong native: action 0 = giu chuot phai, 1 = nha, 2 = re, 3 = lag, 4 = chuot nhay,
+// 5 = chuot that bam/nha, >= 10 = mau moi 0.1s (10 + 1 neu dang de + 2 neu dang xoay)
 // Bom su kien CHUOT (khong phai cham) de game khong doi sang che do cam ung
 class Injector {
     private var x = 0f
@@ -45,7 +67,22 @@ class Injector {
             1 -> release()
             3 -> Diary.add("LAG: mat su kien chuot")
             4 -> Diary.add("CHUOT NHAY: nha ${dx}ms roi giu lai (bo qua)")
-            else -> drag(dx.toFloat(), dy.toFloat())
+            5 -> {
+                Hud.held = dx == 1
+                Diary.add(if (dx == 1) "CHUOT XUONG (sau khi nha ${dy}ms)" else "CHUOT LEN (da de ${dy}ms)")
+            }
+            2 -> drag(dx.toFloat(), dy.toFloat())
+            else -> sample(action - 10, dx, dy)
+        }
+    }
+
+    private fun sample(flags: Int, dx: Int, dy: Int) {
+        Hud.held = flags and 1 != 0
+        Hud.drag = flags and 2 != 0
+        Hud.mouse = "$dx,$dy"
+        Hud.pos = if (Hud.drag) "${x.toInt()},${y.toInt()}" else "-"
+        if (flags != 0 || dx != 0 || dy != 0) {
+            Diary.add(". de=${flags and 1} xoay=${flags shr 1} re=$dx,$dy @${Hud.pos}")
         }
     }
 
@@ -169,13 +206,60 @@ class MouseService : IMouseService.Stub() {
         Native.stop()
     }
 
-    override fun log(): String = Diary.dump()
+    override fun log(): String = Diary.dump(300)
+
+    override fun status(): String =
+        "${Diary.time()}s ${if (recorder?.isAlive == true) "REC" else ""}\n" +
+            "chuot phai: ${if (Hud.held) "DE" else "nha"} | xoay: ${if (Hud.drag) "CO" else "khong"}\n" +
+            "re: ${Hud.mouse}  @${Hud.pos}"
+
+    @Volatile private var recorder: Process? = null
+    private var recName = ""
+    private var recPid = 0
+
+    @Synchronized override fun capture(on: Boolean): String = try {
+        if (on) startRecord() else stopRecord()
+    } catch (e: Exception) {
+        "LOI: $e"
+    }
+
+    private fun startRecord(): String {
+        if (recorder?.isAlive == true) return "REC"
+        recName = "/sdcard/Download/mb_" + SimpleDateFormat("HHmmss", Locale.US).format(Date())
+        Diary.reset()  // gio tren HUD = gio trong nhat ky
+        // sh in PID cua no roi bien thanh screenrecord -> sau nay chi dung dung cai minh bat
+        val command = "echo \$\$; exec /system/bin/screenrecord --bit-rate 2000000 \"\$0\""
+        val p = ProcessBuilder("/system/bin/sh", "-c", command, "$recName.mp4").redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader()
+        val first = out.readLine().orEmpty()
+        recPid = first.toIntOrNull() ?: return "GHI LOI: $first".also { p.destroy() }
+        if (p.waitFor(700, TimeUnit.MILLISECONDS)) return "GHI LOI: " + out.readText().take(200)
+        recorder = p
+        return "REC"
+    }
+
+    private fun stopRecord(): String {
+        val p = recorder ?: return "Chua ghi"
+        recorder = null
+        if (p.isAlive) {
+            // Gui SIGINT de screenrecord dong file video dang hoang (toi da 3 phut)
+            android.os.Process.sendSignal(recPid, OsConstants.SIGINT)
+            p.waitFor(5, TimeUnit.SECONDS)
+        }
+        File("$recName.txt").writeText("MouseBridge v1.5\n" + Diary.dump())
+        return "Da luu trong Download: ${File(recName).name}.mp4 va .txt"
+    }
 
     override fun setSens(percent: Int) {
         sens = percent
     }
 
     override fun destroy() {
-        try { Native.stop() } finally { exitProcess(0) }
+        try {
+            capture(false)
+            Native.stop()
+        } finally {
+            exitProcess(0)
+        }
     }
 }

@@ -127,6 +127,9 @@ static void forward(int fd, int ui) {
     long last = 0, lastSent = 0;
     bool phys[KEY_CNT] = {false};  // nut dang giu tren chuot that
     bool lost = false;
+    int rx = 0, ry = 0;        // chuot di chuyen tu lan ghi nhat ky truoc
+    long sampled = 0;
+    long long edgeAt = 0;      // gio kernel cua lan bam/nha chuot phai truoc
     long releaseAt = 0;        // khac 0: chuot vua bao nha, dang cho xem co giu lai ngay khong
     long long releasedAt = 0;  // gio kernel cua lan nha do
     vm->AttachCurrentThread(&touch.env, nullptr);
@@ -160,7 +163,7 @@ static void forward(int fd, int ui) {
         }
     };
     while (running) {
-        int ready = poll(&pf, 1, releaseAt ? 10 : (dx || dy) ? 4 : 200);
+        int ready = poll(&pf, 1, releaseAt ? 10 : (dx || dy) ? 4 : 50);
         // Gom chuyen dong, moi 16ms (1 khung hinh) moi gui 1 lan
         if (touch.down && !releaseAt && (dx || dy) && nowMs() - last >= 16) {
             touch.move(dx, dy);
@@ -186,8 +189,15 @@ static void forward(int fd, int ui) {
                 continue;
             }
             if (ev.type == EV_KEY) phys[ev.code] = ev.value != 0;
+            if (ev.type == EV_REL && ev.code == REL_X) rx += ev.value;
+            if (ev.type == EV_REL && ev.code == REL_Y) ry += ev.value;
             if (ev.type == EV_KEY && ev.code == BTN_RIGHT) {
-                if (ev.value != 2) right(ev.value == 1, evMs(ev));
+                if (ev.value != 2) {
+                    long long at = evMs(ev);
+                    touch.send(5, ev.value, edgeAt ? (int)(at - edgeAt) : 0);
+                    edgeAt = at;
+                    right(ev.value == 1, at);
+                }
                 continue;
             }
             // Vua nha phai da bam nut khac: nha that luon, khong de mat cu bam
@@ -204,6 +214,11 @@ static void forward(int fd, int ui) {
             }
         }
         if (releaseAt && nowMs() >= releaseAt) endDrag();  // khong giu lai -> nha that
+        if (nowMs() - sampled >= 100) {  // moi 0.1s: trang thai cho HUD va nhat ky
+            touch.send(10 + (phys[BTN_RIGHT] ? 1 : 0) + (touch.down ? 2 : 0), rx, ry);
+            rx = ry = 0;
+            sampled = nowMs();
+        }
     }
     running = false;
     touch.release();
