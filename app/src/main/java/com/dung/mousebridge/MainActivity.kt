@@ -1,6 +1,8 @@
 package com.dung.mousebridge
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
@@ -23,7 +25,7 @@ class MainActivity : Activity() {
         Shizuku.UserServiceArgs(ComponentName(packageName, MouseService::class.java.name))
             .daemon(false)
             .processNameSuffix("mouse")
-            .version(12)
+            .version(13)
     }
 
     private val connection = object : ServiceConnection {
@@ -43,7 +45,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        log = TextView(this).apply { textSize = 18f; text = "San sang (v1.2)" }
+        log = TextView(this).apply { textSize = 18f; text = "San sang (v1.3)" }
         val button = Button(this).apply {
             text = "BAT"
             setOnClickListener { start() }
@@ -51,6 +53,10 @@ class MainActivity : Activity() {
         val off = Button(this).apply {
             text = "TAT"
             setOnClickListener { turnOff() }
+        }
+        val copy = Button(this).apply {
+            text = "COPY LOG"
+            setOnClickListener { copyLog() }
         }
         sens = prefs.getInt("sens", 100)
         sensText = TextView(this).apply { textSize = 18f }
@@ -68,6 +74,7 @@ class MainActivity : Activity() {
             setPadding(48, 48, 48, 48)
             addView(button)
             addView(off)
+            addView(copy)
             addView(slower)
             addView(faster)
             addView(sensText)
@@ -86,6 +93,18 @@ class MainActivity : Activity() {
         } else {
             log.text = "Dang ket noi..."
             Shizuku.bindUserService(args, connection)
+        }
+    }
+
+    private fun copyLog() {
+        val s = service ?: run { log.text = "Bam BAT truoc"; return }
+        thread {
+            val result = try { s.log() } catch (e: Exception) { "LOI: $e" }
+            runOnUiThread {
+                val board = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                board.setPrimaryClip(ClipData.newPlainText("log", "MouseBridge v1.3\n$result"))
+                log.text = "Da copy, dan vao chat\n" + result.lines().takeLast(8).joinToString("\n")
+            }
         }
     }
 

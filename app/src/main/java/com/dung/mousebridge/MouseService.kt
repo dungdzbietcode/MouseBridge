@@ -15,7 +15,20 @@ private object Native {
 
 @Volatile private var sens = 100
 
-// Duoc goi tu luong native: action 0 = giu chuot phai, 1 = nha, 2 = re
+// Nhat ky de tim loi (nut COPY LOG trong app)
+private object Diary {
+    private val lines = ArrayDeque<String>()
+    private val start = SystemClock.uptimeMillis()
+
+    @Synchronized fun add(text: String) {
+        lines.addLast("%.2fs %s".format((SystemClock.uptimeMillis() - start) / 1000.0, text))
+        if (lines.size > 80) lines.removeFirst()
+    }
+
+    @Synchronized fun dump() = lines.joinToString("\n")
+}
+
+// Duoc goi tu luong native: action 0 = giu chuot phai, 1 = nha, 2 = re, 3 = lag
 // Bom su kien CHUOT (khong phai cham) de game khong doi sang che do cam ung
 class Injector {
     private var x = 0f
@@ -30,11 +43,13 @@ class Injector {
         when (action) {
             0 -> press()
             1 -> release()
+            3 -> Diary.add("LAG: mat su kien chuot")
             else -> drag(dx.toFloat(), dy.toFloat())
         }
     }
 
     private fun press() {
+        Diary.add("GIU phai")
         val type = Class.forName("android.hardware.display.DisplayManagerGlobal")
         val manager = type.getMethod("getInstance").invoke(null)
         val info = type.getMethod("getDisplayInfo", Int::class.javaPrimitiveType).invoke(manager, 0)!!
@@ -71,6 +86,7 @@ class Injector {
         if (!move(dx * k, dy * k)) {
             // Android da huy cu keo (chuot/cam ung khac chen ngang): keo lai
             if (SystemClock.uptimeMillis() - downTime > 100) {
+                Diary.add("Android HUY keo -> keo lai")
                 grab()
                 x += dx * k
                 y += dy * k
@@ -82,12 +98,14 @@ class Injector {
     private fun move(dx: Float, dy: Float) = send(MotionEvent.ACTION_MOVE, RIGHT, dx = dx, dy = dy)
 
     private fun release() {
+        Diary.add("NHA phai (chuot gui)")
         // Keo xa thi con tro ao chay ra ngoai man hinh, Android KHONG giao lenh "nha nut"
         // cho game -> dinh chuot. Phai keo no vao trong TRUOC khi nha.
         x = x.coerceIn(w * 0.1f, w * 0.9f)
         y = y.coerceIn(h * 0.1f, h * 0.9f)
         // Cu keo bi huy thi game chua nhan lenh nha -> keo lai roi moi nha (het dinh chuot)
         if (!buttonUp()) {
+            Diary.add("nha hut -> keo lai roi nha")
             grab()
             buttonUp()
         }
@@ -126,6 +144,9 @@ class Injector {
             false
         }
         event.recycle()
+        if (!ok && action != MotionEvent.ACTION_MOVE) {
+            Diary.add("Android tu choi ${MotionEvent.actionToString(action)}")
+        }
         return ok
     }
 
@@ -146,6 +167,8 @@ class MouseService : IMouseService.Stub() {
     override fun stop() {
         Native.stop()
     }
+
+    override fun log(): String = Diary.dump()
 
     override fun setSens(percent: Int) {
         sens = percent

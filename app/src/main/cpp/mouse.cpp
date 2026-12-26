@@ -56,6 +56,7 @@ struct Touch {
     void press() { send(0, 0, 0); down = true; }
     void release() { if (down) send(1, 0, 0); down = false; }
     void move(int dx, int dy) { send(2, dx, dy); }
+    void lag() { send(3, 0, 0); }
 };
 
 static Touch touch;
@@ -102,12 +103,13 @@ static void emit(int ui, int type, int code, int value) {
     if (write(ui, &ev, sizeof(ev)) < 0) running = false;
 }
 
+static const int BUTTONS[] = {BTN_LEFT, BTN_MIDDLE, BTN_SIDE, BTN_EXTRA, BTN_FORWARD, BTN_BACK, BTN_TASK};
+
 // Nha tren chuot ao moi nut ma chuot that khong con giu
-static void syncButtons(int fd, int ui) {
-    unsigned char state[KEY_MAX / 8 + 1] = {0};
-    ioctl(fd, EVIOCGKEY(sizeof(state)), state);
-    for (int b : {BTN_LEFT, BTN_MIDDLE, BTN_SIDE, BTN_EXTRA, BTN_FORWARD, BTN_BACK, BTN_TASK})
-        if (!has(state, b)) emit(ui, EV_KEY, b, 0);  // kernel tu bo qua nut chua bam
+// (khong hoi kernel bang EVIOCGKEY o day: no vut luon lenh bam dang cho trong hang doi)
+static void syncButtons(const bool* phys, int ui) {
+    for (int b : BUTTONS)
+        if (!phys[b]) emit(ui, EV_KEY, b, 0);  // kernel tu bo qua nut chua bam
     emit(ui, EV_SYN, SYN_REPORT, 0);
 }
 
@@ -115,12 +117,26 @@ static void forward(int fd, int ui) {
     pollfd pf = {fd, POLLIN, 0};
     int dx = 0, dy = 0;
     long last = 0, lastSent = 0;
+    bool phys[KEY_CNT] = {false};  // nut dang giu tren chuot that
+    bool lost = false;
     vm->AttachCurrentThread(&touch.env, nullptr);
     auto endDrag = [&] {
         if (dx || dy) touch.move(dx, dy);
         dx = dy = 0;
         touch.release();
-        syncButtons(fd, ui);
+        syncButtons(phys, ui);
+    };
+    auto right = [&](bool pressed) {
+        if (pressed && !touch.down) {
+            dx = dy = 0;
+            // Day het su kien cu ra chuot ao truoc, khong de no chen ngang cu keo
+            emit(ui, EV_SYN, SYN_REPORT, 0);
+            long wait = 30 - (nowMs() - lastSent);
+            if (wait > 0) usleep(wait * 1000);
+            touch.press();
+        } else if (!pressed && touch.down) {
+            endDrag();
+        }
     };
     while (running) {
         int ready = poll(&pf, 1, (dx || dy) ? 4 : 200);
@@ -134,20 +150,23 @@ static void forward(int fd, int ui) {
         input_event ev;
         while (ready > 0 && read(fd, &ev, sizeof(ev)) == sizeof(ev)) {
             if (ev.type == EV_SYN && ev.code == SYN_DROPPED) {  // may lag, kernel vut bot su kien
-                if (!touch.down) syncButtons(fd, ui);
+                lost = true;
+                touch.lag();
                 continue;
             }
+            if (lost) {  // chi luc nay moi hoi kernel trang thai that cua cac nut
+                if (ev.type != EV_SYN || ev.code != SYN_REPORT) continue;
+                lost = false;
+                unsigned char state[KEY_MAX / 8 + 1] = {0};
+                ioctl(fd, EVIOCGKEY(sizeof(state)), state);
+                for (int k : BUTTONS) phys[k] = has(state, k);
+                if (!touch.down) syncButtons(phys, ui);
+                right(has(state, BTN_RIGHT));
+                continue;
+            }
+            if (ev.type == EV_KEY) phys[ev.code] = ev.value != 0;
             if (ev.type == EV_KEY && ev.code == BTN_RIGHT) {
-                if (ev.value == 1) {
-                    dx = dy = 0;
-                    // Day het su kien cu ra chuot ao truoc, khong de no chen ngang cu keo
-                    emit(ui, EV_SYN, SYN_REPORT, 0);
-                    long wait = 30 - (nowMs() - lastSent);
-                    if (wait > 0) usleep(wait * 1000);
-                    touch.press();
-                } else if (ev.value == 0 && touch.down) {
-                    endDrag();
-                }
+                if (ev.value != 2) right(ev.value == 1);
                 continue;
             }
             if (touch.down) {
@@ -161,8 +180,6 @@ static void forward(int fd, int ui) {
                 if (ev.type != EV_SYN) lastSent = nowMs();
             }
         }
-        // Chong dinh: lenh "nha" bi mat thi tu nha
-        if (touch.down && !held(fd, BTN_RIGHT)) endDrag();
     }
     running = false;
     touch.release();
