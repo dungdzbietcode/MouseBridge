@@ -28,7 +28,7 @@ private object Diary {
     @Synchronized fun dump() = lines.joinToString("\n")
 }
 
-// Duoc goi tu luong native: action 0 = giu chuot phai, 1 = nha, 2 = re, 3 = lag
+// Duoc goi tu luong native: action 0 = giu chuot phai, 1 = nha, 2 = re, 3 = lag, 4 = chuot nhay
 // Bom su kien CHUOT (khong phai cham) de game khong doi sang che do cam ung
 class Injector {
     private var x = 0f
@@ -44,6 +44,7 @@ class Injector {
             0 -> press()
             1 -> release()
             3 -> Diary.add("LAG: mat su kien chuot")
+            4 -> Diary.add("CHUOT NHAY: nha ${dx}ms roi giu lai (bo qua)")
             else -> drag(dx.toFloat(), dy.toFloat())
         }
     }

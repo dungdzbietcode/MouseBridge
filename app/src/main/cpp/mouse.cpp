@@ -57,6 +57,7 @@ struct Touch {
     void release() { if (down) send(1, 0, 0); down = false; }
     void move(int dx, int dy) { send(2, dx, dy); }
     void lag() { send(3, 0, 0); }
+    void bounce(int gap) { send(4, gap, 0); }
 };
 
 static Touch touch;
@@ -113,20 +114,37 @@ static void syncButtons(const bool* phys, int ui) {
     emit(ui, EV_SYN, SYN_REPORT, 0);
 }
 
+// Chuot lo: nha roi "giu lai" trong khoang nay thi coi nhu chua nha
+static const int DEBOUNCE_MS = 150;
+
+static long long evMs(const input_event& e) {
+    return (long long)e.time.tv_sec * 1000 + e.time.tv_usec / 1000;
+}
+
 static void forward(int fd, int ui) {
     pollfd pf = {fd, POLLIN, 0};
     int dx = 0, dy = 0;
     long last = 0, lastSent = 0;
     bool phys[KEY_CNT] = {false};  // nut dang giu tren chuot that
     bool lost = false;
+    long releaseAt = 0;        // khac 0: chuot vua bao nha, dang cho xem co giu lai ngay khong
+    long long releasedAt = 0;  // gio kernel cua lan nha do
     vm->AttachCurrentThread(&touch.env, nullptr);
-    auto endDrag = [&] {
-        if (dx || dy) touch.move(dx, dy);
-        dx = dy = 0;
+    auto endDrag = [&] {  // nha that
+        releaseAt = 0;
+        dx = dy = 0;  // chuyen dong sau khi nha khong duoc xoay camera
         touch.release();
         syncButtons(phys, ui);
     };
-    auto right = [&](bool pressed) {
+    auto right = [&](bool pressed, long long at) {
+        if (pressed && releaseAt) {
+            if (at - releasedAt <= DEBOUNCE_MS) {  // chuot nhay: keo tiep
+                releaseAt = 0;
+                touch.bounce((int)(at - releasedAt));
+                return;
+            }
+            endDrag();
+        }
         if (pressed && !touch.down) {
             dx = dy = 0;
             // Day het su kien cu ra chuot ao truoc, khong de no chen ngang cu keo
@@ -134,14 +152,17 @@ static void forward(int fd, int ui) {
             long wait = 30 - (nowMs() - lastSent);
             if (wait > 0) usleep(wait * 1000);
             touch.press();
-        } else if (!pressed && touch.down) {
-            endDrag();
+        } else if (!pressed && touch.down && !releaseAt) {
+            if (dx || dy) touch.move(dx, dy);
+            dx = dy = 0;
+            releaseAt = nowMs() + DEBOUNCE_MS;
+            releasedAt = at;
         }
     };
     while (running) {
-        int ready = poll(&pf, 1, (dx || dy) ? 4 : 200);
+        int ready = poll(&pf, 1, releaseAt ? 10 : (dx || dy) ? 4 : 200);
         // Gom chuyen dong, moi 16ms (1 khung hinh) moi gui 1 lan
-        if (touch.down && (dx || dy) && nowMs() - last >= 16) {
+        if (touch.down && !releaseAt && (dx || dy) && nowMs() - last >= 16) {
             touch.move(dx, dy);
             dx = dy = 0;
             last = nowMs();
@@ -161,14 +182,16 @@ static void forward(int fd, int ui) {
                 ioctl(fd, EVIOCGKEY(sizeof(state)), state);
                 for (int k : BUTTONS) phys[k] = has(state, k);
                 if (!touch.down) syncButtons(phys, ui);
-                right(has(state, BTN_RIGHT));
+                right(has(state, BTN_RIGHT), evMs(ev));
                 continue;
             }
             if (ev.type == EV_KEY) phys[ev.code] = ev.value != 0;
             if (ev.type == EV_KEY && ev.code == BTN_RIGHT) {
-                if (ev.value != 2) right(ev.value == 1);
+                if (ev.value != 2) right(ev.value == 1, evMs(ev));
                 continue;
             }
+            // Vua nha phai da bam nut khac: nha that luon, khong de mat cu bam
+            if (releaseAt && ev.type == EV_KEY && ev.value == 1) endDrag();
             if (touch.down) {
                 if (ev.type == EV_REL && ev.code == REL_X) dx += ev.value;
                 if (ev.type == EV_REL && ev.code == REL_Y) dy += ev.value;
@@ -180,6 +203,7 @@ static void forward(int fd, int ui) {
                 if (ev.type != EV_SYN) lastSent = nowMs();
             }
         }
+        if (releaseAt && nowMs() >= releaseAt) endDrag();  // khong giu lai -> nha that
     }
     running = false;
     touch.release();

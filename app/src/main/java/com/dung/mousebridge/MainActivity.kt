@@ -25,7 +25,7 @@ class MainActivity : Activity() {
         Shizuku.UserServiceArgs(ComponentName(packageName, MouseService::class.java.name))
             .daemon(false)
             .processNameSuffix("mouse")
-            .version(13)
+            .version(14)
     }
 
     private val connection = object : ServiceConnection {
@@ -45,7 +45,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        log = TextView(this).apply { textSize = 18f; text = "San sang (v1.3)" }
+        log = TextView(this).apply { textSize = 18f; text = "San sang (v1.4)" }
         val button = Button(this).apply {
             text = "BAT"
             setOnClickListener { start() }
@@ -102,7 +102,7 @@ class MainActivity : Activity() {
             val result = try { s.log() } catch (e: Exception) { "LOI: $e" }
             runOnUiThread {
                 val board = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                board.setPrimaryClip(ClipData.newPlainText("log", "MouseBridge v1.3\n$result"))
+                board.setPrimaryClip(ClipData.newPlainText("log", "MouseBridge v1.4\n$result"))
                 log.text = "Da copy, dan vao chat\n" + result.lines().takeLast(8).joinToString("\n")
             }
         }
